@@ -86,3 +86,101 @@ def test_logo_png_conserva_transparencia(tmp_path):
     ruta = guardar_logo_cuenta(buf.getvalue(), tmp_path / "logo.png")
     img = Image.open(ruta)
     assert img.mode == "RGBA" and img.getpixel((0, 0))[3] == 0
+
+
+def test_cargar_cotizacion_sin_compartir_restaura_vuelos_por_opcion(monkeypatch):
+    """Regresión: con "compartir vuelos y traslados" desactivado, al cargar
+    del historial los vuelos/traslados de cada opción quedaban desmarcados
+    y sin precio (solo se restauraban hotel/seguro/otros)."""
+    import json
+
+    import quotetrip.cotizacion_ui as ui
+
+    estado = {"opciones": [{"id": 1}], "next_opt_id": 2}
+    monkeypatch.setattr(ui.st, "session_state", estado)
+    datos = {
+        "cliente": "X",
+        "fecha_cotiz": "2026-12-10",
+        "compartir": False,
+        "servicios_compartidos": [],
+        "opciones": [
+            {
+                "nombre": "Opción 1",
+                "adultos": 2,
+                "servicios": [
+                    {"clave": "vuelos", "desc": "Vuelos", "monto": 1_710_200, "base": "persona"},
+                    {"clave": "traslados", "desc": "Traslados", "monto": 139_000, "base": "total"},
+                ],
+            }
+        ],
+    }
+    ui.cargar_cotizacion_en_formulario(json.dumps(datos))
+    oid = estado["opciones"][0]["id"]
+    assert estado[f"chk_vuelos_{oid}"] is True
+    assert estado[f"cost_vuelos_{oid}"] == 1_710_200
+    assert estado[f"cost_traslados_{oid}"] == 139_000
+
+
+def test_editor_conserva_diseno_de_clasica(monkeypatch):
+    """Regresión: guardar una copia de Clásica desde el editor perdía el
+    estilo membrete, la ficha del hotel, tamaños por sección, etc."""
+    import quotetrip.plantillas_ui as pui
+
+    monkeypatch.setattr(pui.st, "session_state", {})
+    clasica = obtener_preset("clasica")
+    pui._seed_editor_state("x", clasica)
+    d = pui._construir_definicion_desde_widgets("x", "clasica")
+    assert d.encabezado.estilo == "membrete" and d.pie.estilo == "membrete"
+    assert d.encabezado.color_razon_social == "primario"
+    secc = {s.tipo: s for s in d.secciones}
+    assert secc["hotel_fechas"].opciones.get("formato") == "ficha"
+    assert secc["titulo"].estilo.tamano_pt == 14
+    assert secc["nota_legal"].opciones.get("etiqueta_roja") is True
+
+
+def test_alternar_compartir_conserva_vuelos(monkeypatch):
+    import quotetrip.cotizacion_ui as ui
+
+    estado = {
+        "opciones": [{"id": 1}, {"id": 2}],
+        "compartir": False,  # ya desmarcada por el usuario
+        "chk_vuelos_shared": True,
+        "cost_vuelos_shared": 900_000,
+        "mon_vuelos_shared": "USD",
+    }
+    monkeypatch.setattr(ui.st, "session_state", estado)
+    ui.sincronizar_compartir()
+    assert estado["chk_vuelos_1"] and estado["chk_vuelos_2"]
+    assert estado["cost_vuelos_2"] == 900_000 and estado["mon_vuelos_1"] == "USD"
+    # y de vuelta: de la primera opción a compartido
+    estado.update(compartir=True, cost_vuelos_1=500_000)
+    del estado["cost_vuelos_shared"]
+    ui.sincronizar_compartir()
+    assert estado["cost_vuelos_shared"] == 500_000
+
+
+def test_recargar_valor_menor_en_usd_no_multiplica_por_trm(monkeypatch):
+    import json
+
+    import quotetrip.cotizacion_ui as ui
+
+    estado = {"opciones": [{"id": 1}], "next_opt_id": 2, "moneda_entrada": "USD"}
+    monkeypatch.setattr(ui.st, "session_state", estado)
+    op = {
+        "nombre": "O",
+        "adultos": 1,
+        "menores": 1,
+        "infantes": 1,
+        "tarifa_menor_dif": True,
+        "valor_menor": 697_274,
+        "valor_infante": 348_637,
+        "valor_menor_original": 200,
+        "valor_infante_original": 100,
+        "moneda_entrada": "USD",
+        "servicios": [],
+    }
+    datos = {"cliente": "X", "compartir": False, "servicios_compartidos": [], "opciones": [op]}
+    ui.cargar_cotizacion_en_formulario(json.dumps(datos))
+    oid = estado["opciones"][0]["id"]
+    assert estado[f"vm_{oid}"] == 200 and estado[f"vi_{oid}"] == 100
+    assert estado["moneda_entrada"] == "USD"

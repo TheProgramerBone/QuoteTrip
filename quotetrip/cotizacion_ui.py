@@ -197,7 +197,7 @@ def _plan_por_defecto(desc_def):
 
 
 def _nombre_hotel(hotel_nombre):
-    """"Hotel X" para el texto de Incluye — sin duplicar la palabra si el
+    """ "Hotel X" para el texto de Incluye — sin duplicar la palabra si el
     nombre ya la trae ("Hotel Sol Caribe" no pasa a "Hotel Hotel Sol Caribe")."""
     nombre = hotel_nombre.strip()
     return nombre if nombre.lower().startswith("hotel") else f"Hotel {nombre}"
@@ -365,9 +365,7 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
             st.caption(f"≈ ${formato_cop(monto_cop)} COP")
         else:
             st.warning("Sin TRM: el precio en USD no se está convirtiendo.")
-    comision, comision_tipo, comision_valor = _comision_widgets(
-        etiqueta, keyp, monto_cop, moneda
-    )
+    comision, comision_tipo, comision_valor = _comision_widgets(etiqueta, keyp, monto_cop, moneda)
     return {
         "clave": clave,
         "etiqueta": etiqueta,
@@ -472,10 +470,9 @@ def _redondear_calc(calc, moneda_salida):
         # infantes) — p.ej. 3.325.000 -> 3.330.000 por pasajero, pero el
         # total 6.650.000 ya era múltiplo de 10.000 y no subía a 6.660.000.
         if "adultos" in calc:
-            calc["total_grupo"] = (
-                calc["valor_pasajero"] * calc["adultos"]
-                + calc["valor_pasajero_menor"] * calc.get("menores", 0)
-            )
+            calc["total_grupo"] = calc["valor_pasajero"] * calc["adultos"] + calc[
+                "valor_pasajero_menor"
+            ] * calc.get("menores", 0)
     return calc
 
 
@@ -731,6 +728,13 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
                 "menores": menores,
                 "infantes": infantes,
                 "valor_infante": valor_infante,
+                # Valores tal como se escribieron (en `moneda_entrada`): los
+                # de arriba están en COP, y al recargar se volcaban en campos
+                # que se leen en la moneda por defecto — con USD se volvían a
+                # multiplicar por la TRM (200 USD -> 697.274 "USD").
+                "valor_infante_original": int(st.session_state.get(f"vi_{oid}", 0) or 0),
+                "valor_menor_original": int(st.session_state.get(f"vm_{oid}", 0) or 0),
+                "moneda_entrada": _moneda_entrada(),
                 "hotel": hotel,
                 "tarifa_menor_dif": tarifa_menor_dif,
                 "valor_menor": valor_menor,
@@ -781,6 +785,87 @@ def _agregar_opcion():
             st.session_state[f"reg_{nid}"] = st.session_state[f"reg_{oid_previo}"]
     st.session_state["opciones"].append({"id": nid})
     st.session_state["next_opt_id"] += 1
+
+
+# Claves de session_state de un servicio (prefijo + "{clave}_{shared|oid}").
+_PREFIJOS_SERVICIO = (
+    "chk_", "cost_", "mon_", "base_", "desc_", "yatc_", "comtipo_", "compct_", "comfijo_"
+)
+
+
+def sincronizar_compartir():
+    """on_change de "Usar los mismos vuelos y traslados en todas las
+    opciones". Vuelos/traslados viven en claves distintas según el modo
+    (`*_shared` vs `*_{oid}`), así que al cambiar la casilla lo ya escrito
+    desaparecía. Se copia al otro modo: compartido -> cada opción, o la
+    primera opción que los tenga marcados -> compartido. Incluye las
+    capturas de vuelo pegadas (los archivos subidos con el uploader no se
+    pueden copiar: Streamlit no permite rellenarlo por código)."""
+    ss = st.session_state
+    opciones = [o["id"] for o in ss.get("opciones", [])]
+    if not opciones:
+        return
+    compartir = ss.get("compartir")
+    for clave in CLAVES_COMPARTIBLES:
+        if compartir:
+            origen = next((o for o in opciones if ss.get(f"chk_{clave}_{o}")), None)
+            if origen is None:
+                continue
+            destinos, sufijo_origen = ["shared"], origen
+        else:
+            if not ss.get(f"chk_{clave}_shared"):
+                continue
+            destinos, sufijo_origen = opciones, "shared"
+        for pref in _PREFIJOS_SERVICIO:
+            k_origen = f"{pref}{clave}_{sufijo_origen}"
+            if k_origen in ss:
+                for d in destinos:
+                    ss[f"{pref}{clave}_{d}"] = ss[k_origen]
+    origen_img = (
+        next((f"upv_{o}" for o in opciones if _pegadas_vuelo(f"upv_{o}")), None)
+        if compartir
+        else "upv_shared"
+    )
+    if origen_img and _pegadas_vuelo(origen_img):
+        imgs = _pegadas_vuelo(origen_img)
+        for d in ["upv_shared"] if compartir else [f"upv_{o}" for o in opciones]:
+            if not _pegadas_vuelo(d):
+                ss[f"pegar_{d}__lista"] = list(imgs)
+                ss[f"pegar_{d}__visto"] = imgs[-1]
+
+
+def _limpiar_ajuste_opcion(oid):
+    """on_change de adultos/menores/infantes: el "Valor final" ajustado a
+    mano se tecleó para la cantidad de pasajeros anterior — se descarta el
+    número (no la casilla) para que se recalcule con el nuevo total, igual
+    que `limpiar_ajustes_manuales` al cambiar el redondeo."""
+    st.session_state.pop(f"ajuste_{oid}", None)
+
+
+_PREFIJOS_SIN_HUELLA = ("pdf_", "pe_", "FormSubmitter", "confirmar_", "cargar_", "borrar_")
+
+
+def _huella_formulario():
+    """Hash barato del estado del formulario de cotización, para saber si la
+    vista previa quedó vieja. Las imágenes cuentan por tamaño (no se hashean
+    los bytes en cada rerun)."""
+    import hashlib
+
+    def _resumen(v):
+        if isinstance(v, (bytes, bytearray)):
+            return f"<{len(v)}b>"
+        if isinstance(v, (list, tuple)):
+            return [_resumen(x) for x in v]
+        if hasattr(v, "size") and hasattr(v, "name"):  # UploadedFile
+            return f"<{v.name}:{v.size}>"
+        return repr(v)
+
+    partes = [
+        (k, _resumen(v))
+        for k, v in sorted(st.session_state.items(), key=lambda kv: str(kv[0]))
+        if not str(k).startswith(_PREFIJOS_SIN_HUELLA)
+    ]
+    return hashlib.sha1(repr(partes).encode("utf-8", "replace")).hexdigest()
 
 
 def _sincronizar_regreso(oid):
@@ -904,6 +989,8 @@ def render_tab_cotizacion(
                         min_value=1,
                         step=1,
                         key=f"ad_{oid}",
+                        on_change=_limpiar_ajuste_opcion,
+                        args=(oid,),
                         **_valor_por_defecto(f"ad_{oid}", 2),
                     )
                 )
@@ -914,6 +1001,8 @@ def render_tab_cotizacion(
                         min_value=0,
                         step=1,
                         key=f"me_{oid}",
+                        on_change=_limpiar_ajuste_opcion,
+                        args=(oid,),
                         **_valor_por_defecto(f"me_{oid}", 0),
                     )
                 )
@@ -924,6 +1013,8 @@ def render_tab_cotizacion(
                         min_value=0,
                         step=1,
                         key=f"inf_{oid}",
+                        on_change=_limpiar_ajuste_opcion,
+                        args=(oid,),
                         help="No pagan como pasajero: su valor (p. ej. impuestos del "
                         "tiquete) se suma al total y se reparte entre los que pagan.",
                         **_valor_por_defecto(f"inf_{oid}", 0),
@@ -1089,7 +1180,18 @@ def render_tab_cotizacion(
             ),
         )
 
+    # La vista previa abierta se regenera sola si cambió cualquier dato del
+    # formulario desde que se generó (antes quedaba mostrando el PDF viejo).
+    huella_actual = _huella_formulario()
+    if (
+        not previsualizar_clic
+        and st.session_state.get("pdf_preview_paginas")
+        and st.session_state.get("pdf_preview_huella") != huella_actual
+        and cliente.strip()
+    ):
+        previsualizar_clic = True
     if previsualizar_clic:
+        st.session_state["pdf_preview_huella"] = huella_actual
         if not cliente.strip():
             st.error(
                 "Ingresa el **nombre del cliente** en la barra lateral antes de previsualizar."
@@ -1133,6 +1235,16 @@ def render_tab_cotizacion(
                 opciones_pdf, opciones_snapshot, hoteles, valores_desde, error = (
                     _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas)
                 )
+                sin_valor = [
+                    op.get("nombre") or f"Opción {n + 1}"
+                    for n, op in enumerate(opciones_pdf or [])
+                    if not error and (op.get("total_grupo") or 0) <= 0
+                ]
+                if sin_valor:
+                    error = (
+                        f"La opción «{sin_valor[0]}» quedó en $0: revisa los precios de "
+                        "sus servicios antes de exportar."
+                    )
                 if error:
                     st.error(error)
                 else:
@@ -1336,17 +1448,33 @@ def cargar_cotizacion_en_formulario(datos_json_str: str):
         st.session_state[f"ad_{oid}"] = int(op.get("adultos") or 1)
         st.session_state[f"me_{oid}"] = int(op.get("menores") or 0)
         st.session_state[f"inf_{oid}"] = int(op.get("infantes") or 0)
-        st.session_state[f"vi_{oid}"] = int(op.get("valor_infante") or 0)
+        if op.get("moneda_entrada"):
+            # Los dos campos se leen en la moneda por defecto: se restaura la
+            # misma con la que se escribieron, junto con el valor original.
+            st.session_state["moneda_entrada"] = op["moneda_entrada"]
+            st.session_state[f"vi_{oid}"] = int(op.get("valor_infante_original") or 0)
+        else:
+            # Cotizaciones anteriores: solo guardaban el valor en COP.
+            if op.get("valor_menor") or op.get("valor_infante"):
+                st.session_state["moneda_entrada"] = "COP"
+            st.session_state[f"vi_{oid}"] = int(op.get("valor_infante") or 0)
         st.session_state[f"hotel_{oid}"] = op.get("hotel") or ""
         st.session_state[f"tmd_{oid}"] = bool(op.get("tarifa_menor_dif"))
-        st.session_state[f"vm_{oid}"] = int(op.get("valor_menor") or 0)
+        st.session_state[f"vm_{oid}"] = int(
+            (op.get("valor_menor_original") if op.get("moneda_entrada") else None)
+            or op.get("valor_menor")
+            or 0
+        )
         if not compartir:
             _restaurar_imagenes_lista(f"upv_{oid}", op.get("imgs_vuelos_b64"))
         _restaurar_imagen_hotel(oid, op.get("img_hotel_b64"))
 
         servicios_opcion = {s["clave"]: s for s in op.get("servicios") or []}
         for clave, etiqueta, desc_def in INCLUSIONES:
-            if clave not in CLAVES_COMPARTIBLES:
+            # Vuelos/traslados van por opción cuando NO se comparten — antes
+            # se saltaban siempre aquí, y al recargar una cotización con
+            # "compartir" desactivado se perdían (desmarcados y sin precio).
+            if not compartir or clave not in CLAVES_COMPARTIBLES:
                 _preset_servicio(f"{clave}_{oid}", servicios_opcion.get(clave), desc_def)
 
     st.session_state["opciones"] = nuevas_opciones or [{"id": next_id}]

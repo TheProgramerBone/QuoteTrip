@@ -32,6 +32,7 @@ from quotetrip.cotizacion_ui import (
     limpiar_ajustes_manuales,
     render_tab_cotizacion,
     render_tab_historial,
+    sincronizar_compartir,
 )
 from quotetrip.db import actualizar_cuenta, init_db, obtener_cuenta
 from quotetrip.plantillas_ui import (
@@ -138,7 +139,9 @@ with st.sidebar:
     st.markdown("#### Vuelos y traslados")
     st.session_state.setdefault("compartir", True)
     compartir = st.checkbox(
-        "Usar los mismos vuelos y traslados en todas las opciones", key="compartir"
+        "Usar los mismos vuelos y traslados en todas las opciones",
+        key="compartir",
+        on_change=sincronizar_compartir,
     )
 
     st.divider()

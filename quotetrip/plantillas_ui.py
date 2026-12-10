@@ -11,6 +11,7 @@ script, y confirmación en dos pasos para acciones destructivas
 (`confirmar_borrado` en `cotizacion_ui.py`)."""
 
 import base64
+import copy
 import dataclasses
 import uuid
 
@@ -50,6 +51,7 @@ from .pdf.models import (
     TIPOS_ELEMENTO,
     ElementoLibre,
     EncabezadoConfig,
+    EstiloSeccion,
     PaginaConfig,
     PieConfig,
     SeccionConfig,
@@ -744,6 +746,12 @@ def _seed_editor_state(id_: str, definicion: TemplateDefinition, *, reset_histor
     if reset_historial:
         st.session_state[p + "undo"] = []
         st.session_state[p + "redo"] = []
+    # Definición completa tal como se abrió: el editor no tiene controles
+    # para todo (estilo "membrete", color de la razón social, tamaños por
+    # sección, opciones como la ficha del hotel o la fecha con ciudad...) y
+    # `_construir_definicion_desde_widgets` lo conserva desde aquí en vez
+    # de perderlo al guardar (una copia de Clásica salía con otro diseño).
+    st.session_state[p + "def_base"] = definicion.to_json()
     st.session_state[p + "nombre"] = definicion.nombre
     st.session_state[p + "cp_heredar"] = definicion.tema.color_primario is None
     st.session_state[p + "cp"] = definicion.tema.color_primario or "#2563EB"
@@ -861,17 +869,27 @@ def _construir_definicion_desde_widgets(id_: str, base_id: str | None) -> Templa
     guardar."""
     p = f"pe_{id_}_"
     ss = st.session_state
+    base = (
+        TemplateDefinition.from_json(ss[p + "def_base"]) if ss.get(p + "def_base") else None
+    )
+    base_secciones = {s.tipo: s for s in base.secciones} if base else {}
     orden = ss.get(p + "orden", [])
     secciones = []
     for tipo in orden:
-        opciones = {}
+        previa = base_secciones.get(tipo)
+        opciones = dict(previa.opciones) if previa else {}
         if tipo == "servicios":
             opciones["layout"] = ss.get(p + "serv_layout", "text")
         secciones.append(
             SeccionConfig(
-                tipo=tipo, visible=bool(ss.get(p + f"vis_{tipo}", True)), opciones=opciones
+                tipo=tipo,
+                visible=bool(ss.get(p + f"vis_{tipo}", True)),
+                estilo=copy.deepcopy(previa.estilo) if previa else EstiloSeccion(),
+                opciones=opciones,
             )
         )
+    enc_base = base.encabezado if base else EncabezadoConfig()
+    pie_base = base.pie if base else PieConfig()
     return TemplateDefinition(
         id=id_,
         nombre=(ss.get(p + "nombre") or "Sin nombre").strip() or "Sin nombre",
@@ -898,8 +916,15 @@ def _construir_definicion_desde_widgets(id_: str, base_id: str | None) -> Templa
             logo_alto_cm=ss.get(p + "logo_alto", 2.0),
             logo_posicion=ss.get(p + "logo_pos", "izquierda"),
             mostrar_linea_separadora=ss.get(p + "enc_linea", True),
+            lineas_derecha=list(enc_base.lineas_derecha),
+            color_razon_social=enc_base.color_razon_social,
+            estilo=enc_base.estilo,
         ),
-        pie=PieConfig(mostrar_linea_separadora=ss.get(p + "pie_linea", True)),
+        pie=PieConfig(
+            lineas=list(pie_base.lineas),
+            mostrar_linea_separadora=ss.get(p + "pie_linea", True),
+            estilo=pie_base.estilo,
+        ),
         secciones=secciones,
         elementos=_elementos_desde_widgets(p),
     )

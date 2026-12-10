@@ -35,6 +35,27 @@ def preparar_imagen(raw_bytes: bytes, carpeta_tmp: str) -> str:
     return ruta
 
 
+def guardar_firma_cuenta(raw_bytes: bytes, destino: Path) -> str:
+    """Guarda la firma escaneada como PNG con fondo transparente: los
+    píxeles casi blancos (fondo del papel/escáner) pasan a transparentes,
+    para poder superponerla al texto de la firma sin taparlo, como en el
+    modelo de Word."""
+    img = Image.open(io.BytesIO(raw_bytes)).convert("RGBA")
+    fondo = Image.new("RGBA", img.size, (255, 255, 255, 255))
+    fondo.alpha_composite(img)
+    datos = [
+        (r, g, b, 0) if min(r, g, b) > 225 else (r, g, b, 255)
+        for r, g, b, _ in fondo.getdata()
+    ]
+    fondo.putdata(datos)
+    bbox = fondo.getbbox()
+    if bbox:
+        fondo = fondo.crop(bbox)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    fondo.save(destino, format="PNG")
+    return str(destino)
+
+
 def guardar_logo_cuenta(raw_bytes: bytes, destino: Path) -> str:
     """Guarda el logo de una cuenta en una ruta fija (se sobreescribe si ya
     existía). A diferencia de `preparar_imagen`, no es temporal."""

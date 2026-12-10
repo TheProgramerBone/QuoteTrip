@@ -5,39 +5,41 @@
   "tipo": "preset",
   "base_id": null,
   "pagina": {
-    "tamano": "A4",
+    "tamano": "Carta",
     "orientacion": "vertical",
-    "margen_sup_cm": 3.1,
-    "margen_inf_cm": 4.3,
-    "margen_izq_cm": 2.2,
-    "margen_der_cm": 2.2
+    "margen_sup_cm": 2.4,
+    "margen_inf_cm": 3.0,
+    "margen_izq_cm": 1.1,
+    "margen_der_cm": 1.1
   },
   "tema": {
     "color_primario": null,
     "color_secundario": null,
     "fuente_id": "helvetica",
-    "tamano_base_pt": 10.5,
+    "tamano_base_pt": 8.5,
     "peso_titulos": "bold",
     "alineacion_titulos": "centro"
   },
   "encabezado": {
     "mostrar_logo": true,
-    "logo_alto_cm": 2.0,
+    "logo_alto_cm": 1.9,
     "logo_posicion": "izquierda",
     "lineas_derecha": ["razon_social", "nit", "rnt"],
-    "mostrar_linea_separadora": true,
-    "color_razon_social": "primario"
+    "mostrar_linea_separadora": false,
+    "color_razon_social": "primario",
+    "estilo": "membrete"
   },
   "pie": {
     "lineas": ["ciudad", "telefonos", "contacto"],
-    "mostrar_linea_separadora": true
+    "mostrar_linea_separadora": false,
+    "estilo": "membrete"
   },
   "secciones": [
-    {"tipo": "fecha", "visible": true, "estilo": {}, "opciones": {}},
-    {"tipo": "titulo", "visible": true, "estilo": {}, "opciones": {}},
+    {"tipo": "fecha", "visible": true, "estilo": {"tamano_pt": 7.5}, "opciones": {"con_ciudad": true}},
+    {"tipo": "titulo", "visible": true, "estilo": {"tamano_pt": 14}, "opciones": {}},
     {"tipo": "etiqueta_opcion", "visible": true, "estilo": {}, "opciones": {}},
     {"tipo": "pasajeros", "visible": false, "estilo": {}, "opciones": {}},
-    {"tipo": "hotel_fechas", "visible": true, "estilo": {}, "opciones": {"foto_lateral": true}},
+    {"tipo": "hotel_fechas", "visible": true, "estilo": {}, "opciones": {"formato": "ficha"}},
     {
       "tipo": "anexos",
       "visible": true,
@@ -45,18 +47,29 @@
       "opciones": {
         "incluir_foto_hotel": false,
         "mostrar_titulo": false,
-        "alto_max_imagen_cm": 6.5
+        "alto_max_imagen_cm": 5.5,
+        "ancho_imagen_pct": 62
       }
     },
-    {"tipo": "precios", "visible": true, "estilo": {}, "opciones": {}},
-    {"tipo": "servicios", "visible": true, "estilo": {}, "opciones": {"layout": "text"}},
+    {
+      "tipo": "precios",
+      "visible": true,
+      "estilo": {"tamano_pt": 11.5},
+      "opciones": {"color": "secundario", "subrayar_valor": true}
+    },
+    {
+      "tipo": "servicios",
+      "visible": true,
+      "estilo": {"tamano_pt": 10.5, "espacio_despues_cm": 0.3},
+      "opciones": {"layout": "text", "etiqueta_en_color": true}
+    },
     {
       "tipo": "nota_legal",
       "visible": true,
-      "estilo": {"espacio_despues_cm": 0.15},
-      "opciones": {}
+      "estilo": {"tamano_pt": 8, "espacio_despues_cm": 0.2},
+      "opciones": {"etiqueta_roja": true}
     },
-    {"tipo": "firma", "visible": true, "estilo": {}, "opciones": {}}
+    {"tipo": "firma", "visible": true, "estilo": {"tamano_pt": 7.8}, "opciones": {"negrita": true}}
   ],
   "creado_en": null,
   "actualizado_en": null

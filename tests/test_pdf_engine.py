@@ -8,6 +8,7 @@ histórica sin `template` (regresión) sigue funcionando."""
 
 import base64
 import io
+from datetime import date
 
 from PIL import Image
 from pypdf import PdfReader
@@ -357,9 +358,9 @@ def test_clasica_vuelos_van_entre_hotel_y_precio_sin_titulo_anexos(
     texto = _texto(pdf_bytes)
     assert "Anexos" not in texto
     assert "Itinerario de vuelos" not in texto
-    # "Noches:" (última línea del bloque de hotel) antes que "VALOR TOTAL"
-    # (precios) — los vuelos (imagen, sin texto propio) quedan entre medio.
-    assert texto.index("Noches:") < texto.index("VALOR TOTAL")
+    # "Total de pasajeros" (última fila de la ficha del hotel) antes que
+    # "VALOR TOTAL" (precios) — los vuelos (imagen) quedan entre medio.
+    assert texto.index("Total de pasajeros") < texto.index("VALOR TOTAL")
     # La firma sigue siendo lo último, después de precios/servicios/nota.
     assert texto.index("VALOR TOTAL") < texto.index("Cordialmente")
 
@@ -385,37 +386,51 @@ def test_preset_profesional_sigue_mostrando_foto_hotel_en_anexos(glob_de_prueba,
     assert "Hotel" in texto.split("Anexos", 1)[-1]
 
 
-def test_clasica_pasajeros_se_fusiona_con_habitaciones(glob_de_prueba, opcion_de_prueba):
-    """En Clásica, la sección "pasajeros" separada va oculta — la cantidad
-    de habitaciones y los pasajeros se fusionan en una sola línea junto al
-    hotel, como en el diseño original ("1 habitación, 1 adulto, 1
-    menor"), no con el texto de `pasajeros_txt` (que trae "Pasajeros: "/
-    "· N pasajeros", pensado para la sección independiente)."""
+def test_clasica_ficha_hotel_como_el_modelo_2026(glob_de_prueba, opcion_de_prueba):
+    """Clásica (modelo de Word 2026): ficha etiqueta/valor con Entrada/
+    Salida + día de la semana, Habitaciones con la acomodación, Régimen,
+    Nº de Noches y Total de pasajeros — sin la sección "pasajeros" aparte."""
     clasica = obtener_preset("clasica")
     op = opcion_de_prueba(adultos=2, menores=1)
+    op["ida"], op["regreso"] = date(2027, 8, 5), date(2027, 8, 8)
     op["hotel_habitaciones"] = 2
-    pdf_bytes = renderizar_plantilla(clasica, glob_de_prueba, [op])
-    texto = _texto(pdf_bytes)
-    assert "Pasajeros:" not in texto  # la sección "pasajeros" está oculta en Clásica
-    assert "2 habitaciones, 2 adultos, 1 menor" in texto
+    op["hotel_acomodacion"] = "Habitaciones Deluxe"
+    op["hotel_regimen"] = "Todo Incluido"
+    texto = _texto(renderizar_plantilla(clasica, glob_de_prueba, [op]))
+    assert "Pasajeros:" not in texto
+    assert "05/08/2027 jueves" in texto
+    assert "08/08/2027 domingo" in texto
+    assert "2 Habitaciones Deluxe" in texto
+    assert "Régimen Todo Incluido" in texto
+    assert f"Nº de Noches {op['noches']}" in texto
+    assert "Total de pasajeros 3 (2 adultos, 1 menor)" in texto
 
 
-def test_clasica_una_habitacion_y_sin_menores(glob_de_prueba, opcion_de_prueba):
+def test_clasica_sin_acomodacion_ni_regimen(glob_de_prueba, opcion_de_prueba):
     clasica = obtener_preset("clasica")
     op = opcion_de_prueba(adultos=3, menores=0)  # sin hotel_habitaciones -> default 1
-    pdf_bytes = renderizar_plantilla(clasica, glob_de_prueba, [op])
-    texto = _texto(pdf_bytes)
-    assert "1 habitación, 3 adultos, sin menores" in texto
+    texto = _texto(renderizar_plantilla(clasica, glob_de_prueba, [op]))
+    assert "Habitaciones 1 Habitación" in texto
+    assert "Régimen" not in texto
+    assert "Total de pasajeros 3" in texto
 
 
-def test_clasica_noches_en_su_propia_linea(glob_de_prueba, opcion_de_prueba):
+def test_clasica_fecha_con_ciudad_y_firma_en_mayusculas(glob_de_prueba, opcion_de_prueba):
+    clasica = obtener_preset("clasica")
+    glob_de_prueba["ciudad"] = "Floridablanca – Colombia"
+    texto = _texto(renderizar_plantilla(clasica, glob_de_prueba, [opcion_de_prueba()]))
+    assert f"Floridablanca, {glob_de_prueba['fecha_cotiz_txt']}" in texto
+    assert glob_de_prueba["firma_nombre"].upper() in texto
+
+
+def test_clasica_es_carta_y_cabe_en_una_pagina(glob_de_prueba, opcion_de_prueba):
     clasica = obtener_preset("clasica")
     op = opcion_de_prueba()
-    pdf_bytes = renderizar_plantilla(clasica, glob_de_prueba, [op])
-    texto = _texto(pdf_bytes)
-    assert f"Noches: {op['noches']}" in texto
-    # Ya no va fusionado en la misma línea que el rango de fechas.
-    assert f"Días / {op['noches']} Noches" not in texto
+    op["img_hotel_bytes"] = _img_bytes(1200, 800)
+    op["imgs_vuelos_bytes"] = [_img_bytes(1600, 900)]
+    lector = PdfReader(io.BytesIO(renderizar_plantilla(clasica, glob_de_prueba, [op])))
+    assert len(lector.pages) == 1
+    assert round(float(lector.pages[0].mediabox.width)) == 612
 
 
 def test_clasica_acomodacion_aparece_si_esta_presente(glob_de_prueba, opcion_de_prueba):
@@ -461,14 +476,21 @@ def test_encabezado_etiqueta_nit_rnt_sin_duplicar(glob_de_prueba, opcion_de_prue
     """NIT/RNT llevan su etiqueta si el dato no la trae ya, y no se
     duplica si el dato ya la incluye (convención sugerida por el
     placeholder de `auth.py`)."""
-    clasica = obtener_preset("clasica")
+    profesional = obtener_preset("profesional")
     glob_de_prueba["nit"] = "901.216.427-8"  # sin la palabra "NIT"
     glob_de_prueba["rnt"] = "RNT 12345"  # ya la trae
-    pdf_bytes = renderizar_plantilla(clasica, glob_de_prueba, [opcion_de_prueba()])
+    pdf_bytes = renderizar_plantilla(profesional, glob_de_prueba, [opcion_de_prueba()])
     texto = _texto(pdf_bytes)
     assert "NIT: 901.216.427-8" in texto
     assert "RNT 12345" in texto
     assert "NIT: RNT 12345" not in texto
+    # Clásica (membrete del modelo 2026): "NIT 901..." y "RNT Nº 123", sin dos puntos.
+    glob_de_prueba["rnt"] = "12345"
+    texto = _texto(
+        renderizar_plantilla(obtener_preset("clasica"), glob_de_prueba, [opcion_de_prueba()])
+    )
+    assert "NIT 901.216.427-8" in texto
+    assert "RNT Nº 12345" in texto
 
 
 def test_clasica_nombre_empresa_usa_color_primario():
@@ -478,3 +500,22 @@ def test_clasica_nombre_empresa_usa_color_primario():
     assert clasica.encabezado.color_razon_social == "primario"
     for preset_id in ("profesional", "minimalista", "premium", "travel"):
         assert obtener_preset(preset_id).encabezado.color_razon_social == "secundario"
+
+
+def test_firma_con_imagen_se_dibuja_y_sin_archivo_no_rompe(
+    glob_de_prueba, opcion_de_prueba, tmp_path
+):
+    from quotetrip.pdf import guardar_firma_cuenta
+
+    ruta = guardar_firma_cuenta(_img_bytes(600, 300), tmp_path / "firma.png")
+    for preset in ("clasica", "profesional"):
+        glob_de_prueba["firma_img_path"] = ruta
+        lector = PdfReader(
+            io.BytesIO(
+                renderizar_plantilla(obtener_preset(preset), glob_de_prueba, [opcion_de_prueba()])
+            )
+        )
+        assert sum(len(list(p.images)) for p in lector.pages) == 1
+    glob_de_prueba["firma_img_path"] = str(tmp_path / "no_existe.png")
+    pdf = renderizar_plantilla(obtener_preset("clasica"), glob_de_prueba, [opcion_de_prueba()])
+    assert pdf[:5] == b"%PDF-"

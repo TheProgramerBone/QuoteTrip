@@ -24,9 +24,18 @@ from .calculos import (
     formato_moneda,
     nombre_archivo_seguro,
     redondear_precio,
+    texto_infantes,
     texto_pasajeros,
 )
-from .config import CLAVES_COMPARTIBLES, INCLUSIONES, LOG_PATH, PERSONALIZADO, PLANES_HOTEL, logger
+from .config import (
+    CLAVES_COMPARTIBLES,
+    INCLUSIONES,
+    LOG_PATH,
+    PERSONALIZADO,
+    PLANES_HOTEL,
+    logger,
+    ruta_firma_cuenta,
+)
 from .db import (
     borrar_cotizacion,
     borrar_historial,
@@ -141,9 +150,21 @@ def limpiar_ajustes_manuales():
             del st.session_state[k]
 
 
-def _a_cop(valor):
-    """Convierte un número tal como se escribió en el formulario (en la
-    moneda de entrada elegida en la barra lateral) a COP, la moneda interna
+MONEDAS = ["COP", "USD"]
+
+
+def _moneda_servicio(keyp):
+    """Moneda en la que se escribió el precio de un servicio concreto
+    (selector propio por servicio, `mon_{keyp}`). Si aún no existe — servicio
+    recién marcado, o leído antes de renderizarse — hereda la moneda por
+    defecto de la barra lateral."""
+    return st.session_state.get(f"mon_{keyp}") or _moneda_entrada()
+
+
+def _a_cop(valor, moneda=None):
+    """Convierte un número tal como se escribió en el formulario (en
+    `moneda`, o si no se indica, en la moneda por defecto de la barra
+    lateral) a COP, la moneda interna
     en la que trabajan `calcular_opcion` y el historial. Si la moneda de
     entrada es COP, o no hay TRM disponible, lo deja tal cual — nunca
     revienta por falta de TRM, simplemente no convierte.
@@ -152,7 +173,7 @@ def _a_cop(valor):
     cambia la moneda de entrada a mitad de la cotización — cada número se
     interpreta con la moneda activa en el momento en que se lee (al calcular
     en vivo o al exportar), no en el momento en que se escribió."""
-    if _moneda_entrada() == "USD":
+    if (moneda or _moneda_entrada()) == "USD":
         trm = st.session_state.get("trm_manual")
         if trm:
             return valor * trm
@@ -173,6 +194,23 @@ def _plan_por_defecto(desc_def):
         if desc_def == plan or desc_def.endswith(f" {plan}") or desc_def.endswith(f": {plan}"):
             return plan
     return PERSONALIZADO
+
+
+def _regimen_hotel(desc, hotel_nombre=""):
+    """Régimen/plan del hotel para la fila "Régimen" de la plantilla Clásica,
+    sacado del texto "Incluye" del servicio de hotel: el plan comercial si
+    calza con uno ("Hotel X: Todo Incluido" -> "Todo Incluido"), o el texto
+    personalizado sin el prefijo "Hotel X:"."""
+    desc = (desc or "").strip()
+    if not desc:
+        return ""
+    plan = _plan_por_defecto(desc)
+    if plan != PERSONALIZADO:
+        return plan
+    prefijo = f"Hotel {hotel_nombre.strip()}:" if hotel_nombre.strip() else ""
+    if prefijo and desc.startswith(prefijo):
+        desc = desc[len(prefijo) :].strip()
+    return desc
 
 
 def _desc_hotel(keyp, hotel_nombre, desc_def):
@@ -201,7 +239,7 @@ def _desc_hotel(keyp, hotel_nombre, desc_def):
     return f"Hotel {hotel_nombre.strip()}: {plan}" if hotel_nombre.strip() else plan
 
 
-def _comision_widgets(etiqueta, keyp, monto_cop):
+def _comision_widgets(etiqueta, keyp, monto_cop, moneda):
     """Bloque de comisión de un servicio: % del precio (por defecto) o valor
     fijo, salvo que "ya tiene comisión" esté marcado, en cuyo caso no se
     añade nada. `monto_cop` ya debe venir convertido a COP. Devuelve
@@ -239,13 +277,13 @@ def _comision_widgets(etiqueta, keyp, monto_cop):
             valor_tipo = float(pct)
         else:
             fijo = st.number_input(
-                f"Comisión ({_moneda_entrada()})",
+                f"Comisión ({moneda})",
                 min_value=0,
-                step=10000,
+                step=10000 if moneda == "COP" else 10,
                 key=f"comfijo_{keyp}",
                 **_valor_por_defecto(f"comfijo_{keyp}", 0),
             )
-            comision = int(round(_a_cop(fijo)))
+            comision = int(round(_a_cop(fijo, moneda)))
             valor_tipo = float(fijo)
     if comision:
         st.caption(f"Comisión aplicada: ${formato_cop(comision)}")
@@ -293,12 +331,20 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
             **_valor_por_defecto(f"desc_{keyp}", desc_def),
         )
 
-    c1, c2 = st.columns(2)
+    c1, c0, c2 = st.columns([2, 1, 2])
+    with c0:
+        moneda = st.selectbox(
+            "Moneda",
+            MONEDAS,
+            key=f"mon_{keyp}",
+            help="Moneda en la que escribes el precio de este servicio. Se convierte con la TRM.",
+            **_indice_por_defecto(f"mon_{keyp}", MONEDAS, _moneda_entrada()),
+        )
     with c1:
         monto = st.number_input(
-            f"Precio · {etiqueta} ({_moneda_entrada()})",
+            f"Precio · {etiqueta} ({moneda})",
             min_value=0,
-            step=50000,
+            step=50000 if moneda == "COP" else 50,
             key=f"cost_{keyp}",
             **_valor_por_defecto(f"cost_{keyp}", 0),
         )
@@ -306,8 +352,15 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
         base = st.selectbox(
             f"Base · {etiqueta}", ["Por pasajero adulto", "Total del grupo"], key=f"base_{keyp}"
         )
-    monto_cop = int(round(_a_cop(monto)))
-    comision, comision_tipo, comision_valor = _comision_widgets(etiqueta, keyp, monto_cop)
+    monto_cop = int(round(_a_cop(monto, moneda)))
+    if moneda == "USD" and monto:
+        if st.session_state.get("trm_manual"):
+            st.caption(f"≈ ${formato_cop(monto_cop)} COP")
+        else:
+            st.warning("Sin TRM: el precio en USD no se está convirtiendo.")
+    comision, comision_tipo, comision_valor = _comision_widgets(
+        etiqueta, keyp, monto_cop, moneda
+    )
     return {
         "clave": clave,
         "etiqueta": etiqueta,
@@ -316,6 +369,8 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
         "habitaciones": int(habitaciones),
         "acomodacion": acomodacion.strip(),
         "monto": monto_cop,
+        "moneda": moneda,
+        "monto_original": monto,
         "comision": int(comision),
         "comision_tipo": comision_tipo,
         "comision_valor": comision_valor,
@@ -325,7 +380,9 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
 
 def _leer_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
     b = st.session_state.get(f"base_{keyp}", "Por pasajero adulto")
-    monto_cop = int(round(_a_cop(int(st.session_state.get(f"cost_{keyp}", 0)))))
+    moneda = _moneda_servicio(keyp)
+    monto_original = int(st.session_state.get(f"cost_{keyp}", 0))
+    monto_cop = int(round(_a_cop(monto_original, moneda)))
 
     if clave == "hotel":
         plan = st.session_state.get(f"plan_{keyp}", "Todo Incluido")
@@ -353,7 +410,7 @@ def _leer_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
         else:
             comision_tipo = "fijo"
             comision_valor = float(st.session_state.get(f"comfijo_{keyp}", 0))
-            comision = int(round(_a_cop(comision_valor)))
+            comision = int(round(_a_cop(comision_valor, moneda)))
 
     return {
         "clave": clave,
@@ -363,6 +420,8 @@ def _leer_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
         "habitaciones": habitaciones,
         "acomodacion": acomodacion,
         "monto": monto_cop,
+        "moneda": moneda,
+        "monto_original": monto_original,
         "comision": comision,
         "comision_tipo": comision_tipo,
         "comision_valor": comision_valor,
@@ -506,6 +565,7 @@ def _armar_glob(cuenta, cliente, fecha_cotiz, color_primario, color_secundario):
         "telefonos": cuenta.get("telefonos") or "",
         "contacto": cuenta.get("contacto") or "",
         "logo_path": cuenta.get("logo_path"),
+        "firma_img_path": ruta_firma_cuenta(),
         "firma_nombre": cuenta.get("firma_nombre") or "",
         "firma_cargo": cuenta.get("firma_cargo") or "",
         "moneda_salida": st.session_state.get("moneda_salida", "COP"),
@@ -554,6 +614,10 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
         hotel = (st.session_state.get(f"hotel_{oid}", "") or "").strip()
         tarifa_menor_dif = bool(st.session_state.get(f"tmd_{oid}", False))
         valor_menor = int(round(_a_cop(int(st.session_state.get(f"vm_{oid}", 0)))))
+        infantes = int(st.session_state.get(f"inf_{oid}", 0))
+        valor_infante = (
+            int(round(_a_cop(int(st.session_state.get(f"vi_{oid}", 0))))) if infantes else 0
+        )
 
         serv = []
         for clave, etiqueta, desc_def in INCLUSIONES:
@@ -574,7 +638,9 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
         if not servicios:
             return [], [], [], [], f"La opción «{nombre}» no tiene servicios marcados."
 
-        calc_cop = calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios)
+        calc_cop = calcular_opcion(
+            adultos, menores, tarifa_menor_dif, valor_menor, servicios, infantes, valor_infante
+        )
         calc = _finalizar_calc(oid, calc_cop, personas)
 
         imgs_vuelos = (
@@ -599,6 +665,10 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
             (s["acomodacion"] for s in servicios if s["clave"] == "hotel" and s.get("acomodacion")),
             "",
         )
+        hotel_regimen = next(
+            (_regimen_hotel(s.get("desc"), hotel) for s in servicios if s["clave"] == "hotel"),
+            "",
+        )
         moneda_salida = st.session_state.get("moneda_salida", "COP")
         trm_actual = st.session_state.get("trm_manual")
         servicios_mostrar = [
@@ -617,6 +687,7 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
                 "hotel_direccion": hotel_direccion,
                 "hotel_habitaciones": hotel_habitaciones,
                 "hotel_acomodacion": hotel_acomodacion,
+                "hotel_regimen": hotel_regimen,
                 "ida": ida,
                 "regreso": reg,
                 "dias": dias,
@@ -624,7 +695,7 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
                 "adultos": adultos,
                 "menores": menores,
                 "tarifa_menor_dif": tarifa_menor_dif,
-                "pasajeros_txt": texto_pasajeros(adultos, menores),
+                "pasajeros_txt": texto_pasajeros(adultos, menores, infantes),
                 "imgs_vuelos_bytes": imgs_vuelos,
                 "img_hotel_bytes": img_hotel,
                 # Lista cruda de servicios (no solo el texto "Incluye: ..."
@@ -641,6 +712,8 @@ def _reconstruir_opciones(compartir, serv_comp, imgs_vuelos_compartidas):
                 "regreso": reg.isoformat() if reg else None,
                 "adultos": adultos,
                 "menores": menores,
+                "infantes": infantes,
+                "valor_infante": valor_infante,
                 "hotel": hotel,
                 "tarifa_menor_dif": tarifa_menor_dif,
                 "valor_menor": valor_menor,
@@ -691,6 +764,19 @@ def _agregar_opcion():
             st.session_state[f"reg_{nid}"] = st.session_state[f"reg_{oid_previo}"]
     st.session_state["opciones"].append({"id": nid})
     st.session_state["next_opt_id"] += 1
+
+
+def _sincronizar_regreso(oid):
+    """on_change de "Fecha de ida": si el regreso queda antes de la nueva
+    ida (p.ej. ambas arrancan en hoy y se elige ida el 27/12), el regreso
+    salta a ese mismo día, para que el calendario de regreso abra en el mes
+    correcto y solo haya que ajustar el día. Si el regreso ya era posterior,
+    no se toca. Callback: corre antes de re-instanciar los widgets, único
+    momento seguro para cambiar `reg_{oid}`."""
+    ida = st.session_state.get(f"ida_{oid}")
+    reg = st.session_state.get(f"reg_{oid}")
+    if ida and (reg is None or reg < ida):
+        st.session_state[f"reg_{oid}"] = ida
 
 
 def _eliminar_opcion(oid):
@@ -771,14 +857,16 @@ def render_tab_cotizacion(
                     "Fecha de ida",
                     format="DD/MM/YYYY",
                     key=f"ida_{oid}",
-                    **_valor_por_defecto(f"ida_{oid}", date(date.today().year, 1, 1)),
+                    on_change=_sincronizar_regreso,
+                    args=(oid,),
+                    **_valor_por_defecto(f"ida_{oid}", date.today()),
                 )
             with f2:
                 st.date_input(
                     "Fecha de regreso",
                     format="DD/MM/YYYY",
                     key=f"reg_{oid}",
-                    **_valor_por_defecto(f"reg_{oid}", date(date.today().year, 1, 5)),
+                    **_valor_por_defecto(f"reg_{oid}", date.today()),
                 )
             ida = st.session_state[f"ida_{oid}"]
             reg = st.session_state[f"reg_{oid}"]
@@ -791,7 +879,7 @@ def render_tab_cotizacion(
                 m2.metric("Noches", noches)
 
             # Pasajeros de esta opción
-            p1, p2 = st.columns(2)
+            p1, p2, p3 = st.columns(3)
             with p1:
                 adultos = int(
                     st.number_input(
@@ -805,18 +893,44 @@ def render_tab_cotizacion(
             with p2:
                 menores = int(
                     st.number_input(
-                        "Menores (12 años o menos)",
+                        "Menores (2 a 12 años)",
                         min_value=0,
                         step=1,
                         key=f"me_{oid}",
                         **_valor_por_defecto(f"me_{oid}", 0),
                     )
                 )
+            with p3:
+                infantes = int(
+                    st.number_input(
+                        "Infantes (menores de 2 años)",
+                        min_value=0,
+                        step=1,
+                        key=f"inf_{oid}",
+                        help="No pagan como pasajero: su valor (p. ej. impuestos del "
+                        "tiquete) se suma al total y se reparte entre los que pagan.",
+                        **_valor_por_defecto(f"inf_{oid}", 0),
+                    )
+                )
             personas = adultos + menores
+            txt_inf = f" + {texto_infantes(infantes)}" if infantes else ""
             st.caption(
                 f"Se considera **adulto** a los mayores de 12 años. "
-                f"Total: **{personas} pasajero{'s' if personas != 1 else ''}**."
+                f"Total: **{personas} pasajero{'s' if personas != 1 else ''}{txt_inf}**."
             )
+            valor_infante = 0
+            if infantes:
+                valor_infante = int(
+                    st.number_input(
+                        f"Valor por infante ({_moneda_entrada()})",
+                        min_value=0,
+                        step=10000,
+                        key=f"vi_{oid}",
+                        help="Lo que cobra la aerolínea/hotel por cada infante "
+                        "(normalmente solo impuestos). Puede ser 0.",
+                        **_valor_por_defecto(f"vi_{oid}", 0),
+                    )
+                )
 
             # Hotel
             hotel = st.text_input(
@@ -878,7 +992,15 @@ def render_tab_cotizacion(
 
             # ----- Cálculo y resumen en vivo de la opción -----
             servicios = servicios_compartidos + servicios_opcion
-            calc_cop = calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios)
+            calc_cop = calcular_opcion(
+                adultos,
+                menores,
+                tarifa_menor_dif,
+                valor_menor,
+                servicios,
+                infantes,
+                int(round(_a_cop(valor_infante))),
+            )
             moneda_salida = st.session_state.get("moneda_salida", "COP")
             trm = st.session_state.get("trm_manual")
             calc_convertido = _redondear_calc(
@@ -1089,7 +1211,16 @@ def _preset_servicio(keyp, s, desc_def):
     if s is None:
         return
 
-    st.session_state[f"cost_{keyp}"] = int(s.get("monto") or 0)
+    # `moneda`/`monto_original` solo existen desde que cada servicio tiene su
+    # propia moneda; las cotizaciones anteriores guardaban solo `monto` en
+    # COP, así que se restauran como COP con ese valor (antes se volcaba el
+    # monto en COP en un campo que podía estar rotulado "USD").
+    if s.get("moneda") and s.get("monto_original") is not None:
+        st.session_state[f"mon_{keyp}"] = s["moneda"]
+        st.session_state[f"cost_{keyp}"] = int(s["monto_original"])
+    else:
+        st.session_state[f"mon_{keyp}"] = "COP"
+        st.session_state[f"cost_{keyp}"] = int(s.get("monto") or 0)
     st.session_state[f"base_{keyp}"] = (
         "Por pasajero adulto" if s.get("base") == "persona" else "Total del grupo"
     )
@@ -1187,6 +1318,8 @@ def cargar_cotizacion_en_formulario(datos_json_str: str):
         )
         st.session_state[f"ad_{oid}"] = int(op.get("adultos") or 1)
         st.session_state[f"me_{oid}"] = int(op.get("menores") or 0)
+        st.session_state[f"inf_{oid}"] = int(op.get("infantes") or 0)
+        st.session_state[f"vi_{oid}"] = int(op.get("valor_infante") or 0)
         st.session_state[f"hotel_{oid}"] = op.get("hotel") or ""
         st.session_state[f"tmd_{oid}"] = bool(op.get("tarifa_menor_dif"))
         st.session_state[f"vm_{oid}"] = int(op.get("valor_menor") or 0)

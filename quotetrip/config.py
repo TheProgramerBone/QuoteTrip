@@ -61,6 +61,13 @@ DATA_DIR = _dir_datos()
 DB_PATH = DATA_DIR / "cotizaciones.db"
 LOGO_GENERICO_PATH = ASSETS_DIR / "logo_generico.png"
 LOGO_CUENTA_PATH = DATA_DIR / "logo_cuenta.png"
+# Imagen de la firma (opcional) — archivo fijo como el logo, sin columna en
+# la base de datos: si el archivo existe, la firma se usa en el PDF.
+FIRMA_CUENTA_PATH = DATA_DIR / "firma_cuenta.png"
+
+
+def ruta_firma_cuenta() -> str | None:
+    return str(FIRMA_CUENTA_PATH) if FIRMA_CUENTA_PATH.exists() else None
 
 
 def ruta_logo_cuenta(cuenta: dict) -> str | None:
@@ -75,7 +82,7 @@ def ruta_logo_cuenta(cuenta: dict) -> str | None:
 
 
 # --- Versión y actualizaciones ---
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 # Para habilitar el aviso de actualización, apunta esta URL a un archivo
 # version.json publicado (por ejemplo en GitHub Releases). Déjalo vacío para
 # desactivar la comprobación. Ver "README Actualizaciones.md".

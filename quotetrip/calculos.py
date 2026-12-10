@@ -75,18 +75,28 @@ def nombre_archivo_seguro(nombre: str) -> str:
     return limpio or "Cliente"
 
 
-def texto_pasajeros(adultos: int, menores: int) -> str:
-    """(2,1) -> 'Pasajeros: 2 adultos + 1 menor · 3 pasajeros'."""
+def texto_infantes(infantes: int) -> str:
+    return f"{infantes} infante" + ("s" if infantes != 1 else "")
+
+
+def texto_pasajeros(adultos: int, menores: int, infantes: int = 0) -> str:
+    """(2,1) -> 'Pasajeros: 2 adultos + 1 menor · 3 pasajeros'. Los infantes
+    se listan pero no suman al conteo de pasajeros (no ocupan cupo pagado:
+    ver `calcular_opcion`)."""
     partes = [f"{adultos} adulto" + ("s" if adultos != 1 else "")]
     if menores > 0:
         partes.append(f"{menores} menor" + ("es" if menores != 1 else ""))
+    if infantes > 0:
+        partes.append(texto_infantes(infantes))
     total = adultos + menores
     return (
         "Pasajeros: " + " + ".join(partes) + f"  ·  {total} pasajero" + ("s" if total != 1 else "")
     )
 
 
-def calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios):
+def calcular_opcion(
+    adultos, menores, tarifa_menor_dif, valor_menor, servicios, infantes=0, valor_infante=0
+):
     """
     Calcula los importes de una opción a partir de sus servicios.
     Cada servicio tiene: monto + comisión (que se suma), y base 'persona' (por
@@ -103,6 +113,11 @@ def calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios):
         valor es un monto fijo aparte que no se descompone (no sabemos cuánto
         de `valor_menor` es costo vs. comisión), así que no aporta a
         `comision_total`: es una simplificación deliberada, no un olvido.
+      · infantes (menores de 2 años): NO son pasajeros que pagan — su valor
+        (`valor_infante` c/u, típicamente solo los impuestos del tiquete) se
+        suma al total del grupo como un servicio de grupo, y por tanto se
+        reparte entre los pasajeros que pagan. Así "valor por pasajero x
+        pasajeros" siempre da el total. Es costo puro (sin comisión).
     """
 
     def monto_de(s):
@@ -118,6 +133,9 @@ def calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios):
     suma_persona_comision = sum(comision_de(s) for s in servicios if s["base"] == "persona")
     suma_total = sum(efectivo(s) for s in servicios if s["base"] == "total")
     suma_total_comision = sum(comision_de(s) for s in servicios if s["base"] == "total")
+    infantes = max(int(infantes or 0), 0)
+    valor_infantes = infantes * int(valor_infante or 0)
+    suma_total += valor_infantes
     personas = adultos + menores
     menor_pp = valor_menor if (tarifa_menor_dif and menores > 0) else suma_persona
     total_grupo = suma_persona * adultos + menor_pp * menores + suma_total
@@ -139,6 +157,8 @@ def calcular_opcion(adultos, menores, tarifa_menor_dif, valor_menor, servicios):
         "suma_persona": suma_persona,
         "suma_total": suma_total,
         "personas": personas,
+        "infantes": infantes,
+        "valor_infantes": valor_infantes,
         "menor_pp": menor_pp,
         "total_grupo": total_grupo,
         "valor_pasajero": valor_pasajero,

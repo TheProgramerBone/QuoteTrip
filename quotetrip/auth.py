@@ -8,6 +8,7 @@ import streamlit as st
 from .config import (
     COLOR_PRIMARIO_DEF,
     COLOR_SECUNDARIO_DEF,
+    FIRMA_CUENTA_PATH,
     LOGO_CUENTA_PATH,
     PRODUCTO_NOMBRE,
 )
@@ -21,7 +22,7 @@ from .db import (
     verificar_respuesta_seguridad,
 )
 from .exportar import elegir_carpeta
-from .pdf import guardar_logo_cuenta
+from .pdf import guardar_firma_cuenta, guardar_logo_cuenta
 
 _CAMPOS_OBLIGATORIOS_REGISTRO = [
     "razon_social",
@@ -284,6 +285,16 @@ def panel_editar_cuenta(cuenta: dict):
         )
         firma_cargo = st.text_input("Cargo", value=cuenta.get("firma_cargo") or "")
         logo_file = st.file_uploader("Cambiar logo (opcional)", type=["png", "jpg", "jpeg", "webp"])
+        firma_file = st.file_uploader(
+            "Imagen de la firma (opcional)",
+            type=["png", "jpg", "jpeg", "webp"],
+            help="Firma escaneada o fotografiada sobre fondo blanco: el fondo se "
+            "vuelve transparente y la firma aparece sobre el nombre en el PDF.",
+        )
+        quitar_firma = False
+        if FIRMA_CUENTA_PATH.exists():
+            st.image(str(FIRMA_CUENTA_PATH), caption="Firma actual", width=160)
+            quitar_firma = st.checkbox("Quitar la imagen de la firma")
         guardar = st.form_submit_button(
             "Guardar datos de la cuenta", type="primary", use_container_width=True
         )
@@ -303,6 +314,10 @@ def panel_editar_cuenta(cuenta: dict):
     }
     if logo_file is not None:
         campos["logo_path"] = guardar_logo_cuenta(logo_file.getvalue(), LOGO_CUENTA_PATH)
+    if firma_file is not None:
+        guardar_firma_cuenta(firma_file.getvalue(), FIRMA_CUENTA_PATH)
+    elif quitar_firma:
+        FIRMA_CUENTA_PATH.unlink(missing_ok=True)
     actualizar_cuenta(campos)
     st.success("Datos actualizados.")
     st.rerun()

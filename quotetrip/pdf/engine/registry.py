@@ -12,12 +12,14 @@ Estas funciones asumen que la plantilla ya pasó por
 secciones bloqueadas (`SECCIONES_BLOQUEADAS`) sigan visibles, eso es
 responsabilidad exclusiva de la validación, no del render."""
 
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.units import cm
-from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import Flowable, KeepTogether, Paragraph, Spacer, Table, TableStyle
 
 from ...calculos import formato_moneda
 from ...config import NOTA_Y_LEGAL
@@ -25,9 +27,27 @@ from ..images import _imagen_flowable, preparar_imagen
 from .fonts import nombre_fuente
 from .styles import construir_tabla_servicios_style
 
+_DIAS_ES = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+_ROJO_NOTA = "#FF0000"
+
+
+def _ciudad_corta(ciudad):
+    """Primera línea del campo "ciudad" de la cuenta, sin país ("Floridablanca –
+    Colombia" -> "Floridablanca"): ese campo a veces trae el bloque completo
+    del pie, y aquí solo se quiere el nombre de la ciudad para la fecha."""
+    primera = (ciudad or "").strip().split("\n")[0]
+    for sep in (" – ", " - ", ","):
+        primera = primera.split(sep)[0]
+    return primera.strip()
+
 
 def _render_fecha(ctx, cfg):
-    return [Paragraph(ctx.glob["fecha_cotiz_txt"], ctx.estilos["fecha"])]
+    texto = ctx.glob["fecha_cotiz_txt"]
+    if (cfg.opciones or {}).get("con_ciudad"):
+        ciudad = _ciudad_corta(ctx.glob.get("ciudad"))
+        if ciudad:
+            texto = f"{ciudad}, {texto}"
+    return [Paragraph(escape(texto), ctx.estilos["fecha"])]
 
 
 def _render_titulo(ctx, cfg):
@@ -53,6 +73,8 @@ def _render_pasajeros(ctx, cfg):
 
 def _render_hotel_fechas(ctx, cfg):
     op = ctx.op
+    if (cfg.opciones or {}).get("formato") == "ficha":
+        return _render_hotel_ficha(ctx)
     detallado = (cfg.opciones or {}).get("foto_lateral", False)
 
     # Sin el formato detallado (todos los presets salvo Clásica): mismo
@@ -77,7 +99,8 @@ def _render_hotel_fechas(ctx, cfg):
         flowables.append(Spacer(1, 0.2 * cm))
         return flowables
 
-    # Formato detallado (Clásica): línea por línea, fiel al diseño original
+    # Formato detallado (sin uso en los presets actuales, se conserva para
+    # plantillas personalizadas guardadas con `foto_lateral`): línea por línea
     # (referencias/*.pdf, sin contar "PDF ACTUAL.pdf") — nombre del hotel y
     # acomodación en negrita y color secundario, el resto en el tono de
     # texto normal, todo alineado a la izquierda. La sección "pasajeros" va
@@ -151,16 +174,142 @@ def _render_hotel_fechas(ctx, cfg):
     return [tabla, Spacer(1, 0.2 * cm)]
 
 
+def _render_hotel_ficha(ctx):
+    """Bloque de hotel tipo "ficha" (modelo de Word 2026 de la agencia):
+    nombre del hotel grande en color secundario y debajo una tabla de dos
+    columnas etiqueta/valor — Entrada/Salida con el día de la semana,
+    Habitaciones (cantidad + acomodación), Régimen resaltado, Nº de noches y
+    total de pasajeros — con la foto del hotel a la derecha."""
+    op = ctx.op
+    base = ctx.estilos["hotel_fechas"].clone(
+        "qt_ficha", alignment=TA_LEFT, textColor=colors.black
+    )
+    negrita = nombre_fuente(ctx.fuente_id, "bold")
+    destacado = base.clone(
+        "qt_ficha_dest", textColor=colors.HexColor(ctx.color_secundario), fontName=negrita
+    )
+    estilo_nombre = destacado.clone(
+        "qt_ficha_nombre",
+        fontSize=base.fontSize + 3,
+        leading=(base.fontSize + 3) * 1.25,
+        spaceAfter=4,
+    )
+
+    columna = []
+    if op.get("hotel"):
+        columna.append(Paragraph(escape(op["hotel"]), estilo_nombre))
+    if op.get("hotel_direccion"):
+        columna.append(Paragraph(f"Dirección: {escape(op['hotel_direccion'])}", base))
+
+    filas = []  # (etiqueta, valor, resaltada)
+
+    def _fecha(d):
+        return f"{d.strftime('%d/%m/%Y')} {_DIAS_ES[d.weekday()]}"
+
+    if op.get("ida"):
+        filas.append(("Entrada", _fecha(op["ida"]), False))
+    if op.get("regreso"):
+        filas.append(("Salida", _fecha(op["regreso"]), False))
+    if op.get("hotel"):
+        habitaciones = op.get("hotel_habitaciones") or 1
+        acomodacion = (op.get("hotel_acomodacion") or "").strip()
+        sufijo = "Habitación" if habitaciones == 1 else "Habitaciones"
+        filas.append(
+            ("Habitaciones", f"{habitaciones} {acomodacion or sufijo}".strip(), False)
+        )
+    if op.get("hotel_regimen"):
+        filas.append(("Régimen", op["hotel_regimen"], True))
+    if op.get("noches") is not None:
+        filas.append(("Nº de Noches", str(op["noches"]), False))
+    if op.get("personas") is not None:
+        total = str(op["personas"])
+        menores = op.get("menores", 0)
+        if menores:
+            adultos = op.get("adultos", 0)
+            total += (
+                f" ({adultos} adulto{'s' if adultos != 1 else ''}, "
+                f"{menores} menor{'es' if menores != 1 else ''})"
+            )
+        infantes = op.get("infantes") or 0
+        if infantes:
+            total += f" + {infantes} infante" + ("s" if infantes != 1 else "")
+        filas.append(("Total de pasajeros", total, False))
+
+    if filas:
+        datos = [
+            [
+                Paragraph(escape(et), destacado if res else base),
+                Paragraph(escape(val), destacado if res else base),
+            ]
+            for et, val, res in filas
+        ]
+        tabla_datos = Table(datos, colWidths=[2.6 * cm, None], hAlign="LEFT")
+        tabla_datos.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 2),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1.5),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.5),
+                ]
+            )
+        )
+        columna.append(Spacer(1, 2))
+        columna.append(tabla_datos)
+
+    img_hotel_bytes = op.get("img_hotel_bytes")
+    if not img_hotel_bytes:
+        return columna + [Spacer(1, 0.3 * cm)]
+
+    ruta_hotel = preparar_imagen(img_hotel_bytes, ctx.tmpdir)
+    # El frame de ReportLab tiene 6 pt de padding a cada lado: con el ancho
+    # útil completo la tabla se desborda y queda 6 pt a la izquierda del
+    # resto de párrafos (fecha, nota, firma). Se descuenta para alinearlos.
+    ancho = ctx.ancho_util - 12
+    ancho_col_texto = ancho * 0.55
+    ancho_col_img = ancho * 0.45
+    columna_img = [_imagen_flowable(ruta_hotel, ancho_col_img, alto_max=5.5 * cm)]
+    tabla = Table([[columna, columna_img]], colWidths=[ancho_col_texto, ancho_col_img])
+    tabla.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("ALIGN", (1, 0), (1, 0), "RIGHT"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (0, 0), 0.3 * cm),
+                ("RIGHTPADDING", (1, 0), (1, 0), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
+            ]
+        )
+    )
+    return [tabla, Spacer(1, 0.3 * cm)]
+
+
 def _render_precios(ctx, cfg):
     op = ctx.op
     moneda = ctx.glob.get("moneda_salida", "COP")
+    opciones = cfg.opciones or {}
     flowables = []
+    # Clásica: toda la línea del precio en color secundario y solo el valor
+    # subrayado ("VALOR TOTAL X PASAJERO: <u>$4.650.000</u>"), como el .doc.
+    estilo_precio = ctx.estilos["precios"]
+    if opciones.get("color") == "secundario":
+        estilo_precio = estilo_precio.clone(
+            "qt_precios_sec", textColor=colors.HexColor(ctx.color_secundario)
+        )
+
+    def _valor(v):
+        txt = formato_moneda(v, moneda)
+        return f"<u>{txt}</u>" if opciones.get("subrayar_valor") else txt
+
     tarifa_dif = op.get("tarifa_menor_dif") and op.get("menores", 0) > 0
     if tarifa_dif:
         flowables.append(
             Paragraph(
-                f"Valor por pasajero adulto: {formato_moneda(op['valor_pasajero'], moneda)}",
-                ctx.estilos["precios"],
+                f"Valor por pasajero adulto: {_valor(op['valor_pasajero'])}",
+                estilo_precio,
             )
         )
         flowables.append(
@@ -176,14 +325,18 @@ def _render_precios(ctx, cfg):
     else:
         flowables.append(
             Paragraph(
-                f"VALOR TOTAL X PASAJERO: {formato_moneda(op['valor_pasajero'], moneda)}",
-                ctx.estilos["precios"],
+                f"VALOR TOTAL X PASAJERO: {_valor(op['valor_pasajero'])}",
+                estilo_precio,
             )
         )
-    if op["personas"] > 1:
+    infantes = op.get("infantes") or 0
+    if op["personas"] > 1 or infantes:
+        etiqueta = f"{op['personas']} PASAJERO" + ("S" if op["personas"] != 1 else "")
+        if infantes:
+            etiqueta += f" + {infantes} INFANTE" + ("S" if infantes != 1 else "")
         flowables.append(
             Paragraph(
-                f"VALOR TOTAL {op['personas']} PASAJEROS: "
+                f"VALOR TOTAL {etiqueta}: "
                 f"{formato_moneda(op['total_grupo'], moneda)}",
                 ctx.estilos["precios_grupo"],
             )
@@ -216,22 +369,85 @@ def _render_servicios(ctx, cfg):
     prefijo = "Incluye: "
     if texto.startswith(prefijo):
         resto = escape(texto[len(prefijo) :])
-        texto = f'<u><b>Incluye:</b></u> <font color="{ctx.color_secundario}">{resto}</font>'
+        if (cfg.opciones or {}).get("etiqueta_en_color"):
+            texto = (
+                f'<font color="{ctx.color_secundario}"><u><b>Incluye:</b></u> {resto}</font>'
+            )
+        else:
+            texto = f'<u><b>Incluye:</b></u> <font color="{ctx.color_secundario}">{resto}</font>'
     return [Paragraph(texto, ctx.estilos["servicios"])]
 
 
 def _render_nota_legal(ctx, cfg):
-    return [Paragraph(NOTA_Y_LEGAL, ctx.estilos["nota_legal"])]
+    texto = NOTA_Y_LEGAL
+    if (cfg.opciones or {}).get("etiqueta_roja"):
+        texto = texto.replace(
+            "<b>Nota:</b>", f'<font color="{_ROJO_NOTA}"><b>Nota:</b></font>', 1
+        )
+    return [Paragraph(texto, ctx.estilos["nota_legal"])]
+
+
+class _FirmaFlotante(Flowable):
+    """Ocupa en el flujo solo `alto_hueco` (el espacio entre "Cordialmente,"
+    y el nombre), pero dibuja la imagen de la firma más alta, centrada en
+    ese hueco y desbordando hacia arriba y abajo sobre el texto — como la
+    firma manuscrita del modelo de Word. La imagen ya viene con fondo
+    transparente (`guardar_firma_cuenta`), así que no tapa el texto."""
+
+    def __init__(self, ruta, alto_hueco, alto_img, ancho_max):
+        super().__init__()
+        self.ruta = ruta
+        self.alto_hueco = alto_hueco
+        iw, ih = ImageReader(ruta).getSize()
+        ratio = iw / ih if ih else 1
+        self.alto_img = min(alto_img, ancho_max / ratio)
+        self.ancho_img = self.alto_img * ratio
+
+    def wrap(self, aw, ah):
+        return aw, self.alto_hueco
+
+    def draw(self):
+        y = (self.alto_hueco - self.alto_img) / 2.0
+        self.canv.drawImage(
+            self.ruta, 0, y, width=self.ancho_img, height=self.alto_img, mask="auto"
+        )
 
 
 def _render_firma(ctx, cfg):
     glob = ctx.glob
     estilo = ctx.estilos["firma"]
     estilo_bold = estilo.clone("qt_firma_bold", fontName=nombre_fuente(ctx.fuente_id, "bold"))
+    opciones = cfg.opciones or {}
+
+    def _hueco_firma(alto):
+        ruta_firma = glob.get("firma_img_path")
+        if ruta_firma and Path(ruta_firma).exists():
+            try:
+                return _FirmaFlotante(ruta_firma, alto, 3.0 * cm, 6.5 * cm)
+            except Exception:
+                pass  # imagen corrupta: se deja el hueco en blanco
+        return Spacer(1, alto)
+
+    if opciones.get("negrita"):
+        # Clásica (modelo 2026): saludo, nombre y cargo en negrita, nombre
+        # en mayúsculas, todo en un bloque compacto que no se parte de página.
+        nombre = (glob.get("firma_nombre") or "").upper()
+        separador = _hueco_firma(1.1 * cm)
+        return [
+            KeepTogether(
+                [
+                    Spacer(1, 0.3 * cm),
+                    Paragraph("Cordialmente,", estilo_bold),
+                    separador,
+                    Paragraph(escape(nombre), estilo_bold),
+                    Paragraph(escape(glob.get("firma_cargo") or ""), estilo_bold),
+                ]
+            )
+        ]
     return [
         Spacer(1, 0.4 * cm),
         Paragraph("Cordialmente,", estilo),
-        Spacer(1, 1.0 * cm),
+        _hueco_firma(1.0 * cm),
         Paragraph(glob.get("firma_nombre") or "", estilo_bold),
         Paragraph(glob.get("firma_cargo") or "", estilo),
     ]
@@ -248,6 +464,9 @@ def _render_anexos(ctx, cfg):
     # como "anexo" de verdad) conservan el título por defecto.
     mostrar_titulo = opciones.get("mostrar_titulo", True)
     alto_max_cm = opciones.get("alto_max_imagen_cm")
+    # Ancho máximo de cada captura de vuelos, en % del ancho útil (centrada).
+    # Clásica usa ~60% como el .doc; por defecto, ancho completo.
+    ancho_img = ctx.ancho_util * min(max(opciones.get("ancho_imagen_pct", 100), 20), 100) / 100
     alto_max = alto_max_cm * cm if alto_max_cm else 19 * cm
 
     rutas_vuelos = [preparar_imagen(b, ctx.tmpdir) for b in op.get("imgs_vuelos_bytes", [])]
@@ -268,7 +487,7 @@ def _render_anexos(ctx, cfg):
             titulo = "Itinerario de vuelos" if len(rutas_vuelos) == 1 else "Itinerarios de vuelos"
             flowables.append(Paragraph(titulo, ctx.estilos["anexos_caption"]))
         for ruta in rutas_vuelos:
-            flowables.append(_imagen_flowable(ruta, ctx.ancho_util, alto_max=alto_max))
+            flowables.append(_imagen_flowable(ruta, ancho_img, alto_max=alto_max))
             flowables.append(Spacer(1, 0.3 * cm))
     if ruta_hotel:
         if mostrar_titulo:

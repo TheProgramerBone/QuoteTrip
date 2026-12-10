@@ -148,24 +148,59 @@ with st.sidebar:
         ce1, ce2 = st.columns(2)
         with ce1:
             moneda_entrada = st.selectbox(
-                "Ingreso los precios en", ["COP", "USD"], key="moneda_entrada"
+                "Moneda por defecto de los precios",
+                ["COP", "USD"],
+                key="moneda_entrada",
+                help="Moneda con la que arranca cada servicio nuevo. Cada servicio "
+                "(vuelo, hotel, traslados…) puede cambiarla en su propio selector.",
             )
         with ce2:
             moneda_salida = st.selectbox("Mostrar el PDF en", ["COP", "USD"], key="moneda_salida")
 
-        if moneda_entrada == "USD" or moneda_salida == "USD":
+        # La TRM también hace falta si algún servicio está en USD aunque la
+        # moneda por defecto sea COP (moneda por servicio, `mon_*`).
+        _algun_usd = any(
+            k.startswith("mon_") and v == "USD" for k, v in st.session_state.items()
+        )
+        if moneda_entrada == "USD" or moneda_salida == "USD" or _algun_usd:
             _trm = trm.obtener_trm()
+            # El campo sigue a la TRM oficial del día mientras no la hayas
+            # cambiado a mano (`trm_auto` = último valor oficial puesto en el
+            # campo). Antes era `setdefault`: se fijaba una vez por sesión, y
+            # si la primera consulta fallaba quedaba en 4000 para siempre.
             if _trm:
-                st.session_state.setdefault("trm_manual", _trm["valor"])
+                if st.session_state.get("trm_manual") in (None, st.session_state.get("trm_auto")):
+                    st.session_state["trm_manual"] = _trm["valor"]
+                st.session_state["trm_auto"] = _trm["valor"]
                 origen = " (caché)" if _trm["de_cache"] else ""
-                st.caption(f"TRM del {_trm['fecha']}{origen}: ${formato_cop(_trm['valor'])} COP")
+                st.caption(
+                    f"TRM oficial vigente el {_trm['fecha']}{origen}: "
+                    f"${formato_cop(_trm['valor'])} COP"
+                )
             else:
-                st.session_state.setdefault("trm_manual", 4000.0)
+                # Valor de respaldo marcado como "automático": cuando vuelva
+                # el internet se reemplaza solo por la TRM oficial.
+                if "trm_manual" not in st.session_state:
+                    st.session_state["trm_manual"] = 4000.0
+                    st.session_state["trm_auto"] = 4000.0
                 st.warning("No se pudo obtener la TRM automáticamente. Ingrésala a mano:")
             st.number_input("TRM (COP por 1 USD)", min_value=0.0, step=10.0, key="trm_manual")
-            if st.button("🔄 Actualizar TRM", use_container_width=True):
-                trm.obtener_trm(forzar=True)
-                st.rerun()
+            if _trm and st.session_state.get("trm_manual") != _trm["valor"]:
+                st.caption("✏️ Estás usando una TRM distinta a la oficial.")
+
+            def _actualizar_trm():
+                # on_click: corre antes de que el campo se vuelva a crear,
+                # único momento en que se puede cambiar su valor.
+                nueva = trm.obtener_trm(forzar=True)
+                if nueva:
+                    st.session_state["trm_manual"] = nueva["valor"]
+                    st.session_state["trm_auto"] = nueva["valor"]
+
+            st.button(
+                "🔄 Usar la TRM oficial de hoy",
+                use_container_width=True,
+                on_click=_actualizar_trm,
+            )
 
         st.divider()
 

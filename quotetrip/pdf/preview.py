@@ -14,6 +14,7 @@ from datetime import date
 import pypdfium2 as pdfium
 
 from ..calculos import calcular_opcion, fecha_en_espanol, texto_pasajeros
+from ..config import ruta_firma_cuenta
 from .engine.renderer import renderizar_plantilla
 
 _SERVICIOS_MUESTRA = [
@@ -58,6 +59,7 @@ def _glob_de_muestra(cuenta: dict) -> dict:
         "telefonos": cuenta.get("telefonos") or "",
         "contacto": cuenta.get("contacto") or "",
         "logo_path": cuenta.get("logo_path"),
+        "firma_img_path": ruta_firma_cuenta(),
         "firma_nombre": cuenta.get("firma_nombre") or "Nombre del asesor",
         "firma_cargo": cuenta.get("firma_cargo") or "Asesor de viajes",
     }

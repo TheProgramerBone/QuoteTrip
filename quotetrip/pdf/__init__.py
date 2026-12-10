@@ -12,6 +12,6 @@ El resto de QuoteTrip solo debe importar desde este paquete
 sus submódulos internos."""
 
 from .construir import construir_pdf
-from .images import guardar_logo_cuenta
+from .images import guardar_firma_cuenta, guardar_logo_cuenta
 
-__all__ = ["construir_pdf", "guardar_logo_cuenta"]
+__all__ = ["construir_pdf", "guardar_firma_cuenta", "guardar_logo_cuenta"]

@@ -75,6 +75,13 @@ TAMANOS_PAGINA = ("A4", "Carta")
 ORIENTACIONES = ("vertical", "horizontal")
 POSICIONES_LOGO = ("izquierda", "centro", "derecha")
 COLORES_RAZON_SOCIAL = ("secundario", "primario")
+# "estandar": razón social en color + NIT/RNT en gris normal, línea
+# separadora opcional. "membrete": como el modelo de Word de la agencia
+# (referencias/MODELO COTIZACIONES 2026.doc) — todas las líneas en gris
+# negrita, sin "NIT:"/"RNT:" con dos puntos, y ondas decorativas de color
+# primario arriba a la derecha y abajo (encabezado) / pie centrado en gris
+# negrita con correos y webs en azul subrayado (pie).
+ESTILOS_MEMBRETE = ("estandar", "membrete")
 ALINEACIONES = ("izquierda", "centro", "derecha")
 PESOS = ("normal", "bold")
 LAYOUTS_SERVICIOS = ("text", "table")
@@ -165,12 +172,14 @@ class EncabezadoConfig:
     # deliberadamente "secundario" para no alterar el aspecto de ninguna
     # plantilla existente — solo "Clásica" lo fija a "primario".
     color_razon_social: str = "secundario"
+    estilo: str = "estandar"  # ver ESTILOS_MEMBRETE
 
 
 @dataclass
 class PieConfig:
     lineas: list[str] = field(default_factory=lambda: ["ciudad", "telefonos", "contacto"])
     mostrar_linea_separadora: bool = True
+    estilo: str = "estandar"  # ver ESTILOS_MEMBRETE
 
 
 @dataclass
@@ -470,6 +479,10 @@ def validar_plantilla(template: TemplateDefinition) -> list[str]:
             f"Color de razón social «{e.color_razon_social}» no reconocido; se usa secundario."
         )
         e.color_razon_social = "secundario"
+    if e.estilo not in ESTILOS_MEMBRETE:
+        e.estilo = "estandar"
+    if template.pie.estilo not in ESTILOS_MEMBRETE:
+        template.pie.estilo = "estandar"
 
     # --- Secciones: tipos válidos, sin duplicados, bloqueadas siempre visibles ---
     tipos_vistos: set[str] = set()

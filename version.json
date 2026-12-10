@@ -1,7 +1,7 @@
 {
-  "version": "1.7.1",
+  "version": "1.7.2",
   "tipo": "parche",
   "url": "https://github.com/TheProgramerBone/QuoteTrip/releases/latest/download/QuoteTrip-Patch.zip",
-  "sha256": "9a4f2e4393a054b42eb9f1711894c2fad1d251e4172e6164f6c42aa456ac059d",
-  "notas": "Corrige el 'Valor total' del grupo con redondeo activado: ahora siempre es el valor por pasajero redondeado por la cantidad de pasajeros (antes podía quedar distinto cuando había infantes o servicios cobrados al grupo). El logo PNG conserva su fondo transparente en el PDF (si tu logo sale con recuadro blanco, vuelve a subirlo en Cuenta). El 'Incluye' ya no repite 'Hotel Hotel' cuando el nombre del hotel empieza por 'Hotel'."
+  "sha256": "7c6dc603f6ae1ece3dad3d53ed7437bab379f09210a54a27cce76b74d3015145",
+  "notas": "Correcciones: 'Cargar para editar' del Historial ya restaura los vuelos y traslados de cada opción (antes quedaban sin precio si no se compartían) y ya no multiplica otra vez por la TRM el valor de menores/infantes escrito en USD. Al marcar o desmarcar 'Usar los mismos vuelos y traslados en todas las opciones' ya no se borran los vuelos y traslados escritos. Guardar una copia de una plantilla desde el editor conserva todo su diseño. La vista previa del PDF se actualiza sola al cambiar cualquier dato. No se puede exportar una opción que quedó en $0. Al cambiar la cantidad de pasajeros, el valor final ajustado a mano se recalcula."
 }

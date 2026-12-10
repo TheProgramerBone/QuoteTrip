@@ -1,7 +1,7 @@
 {
-  "version": "1.7.0",
+  "version": "1.7.1",
   "tipo": "parche",
   "url": "https://github.com/TheProgramerBone/QuoteTrip/releases/latest/download/QuoteTrip-Patch.zip",
-  "sha256": "453ab58dea3cdfe6f3a9843d6671d3328ba7e5ec46b99f1f342dc3fc46589738",
-  "notas": "Plantilla Clásica rediseñada igual al modelo de cotización 2026: tamaño carta, ondas de color en el encabezado y el pie, datos del hotel en ficha (Entrada/Salida con día, Habitaciones, Régimen, Nº de noches, Total de pasajeros), precio e 'Incluye' en color, 'Nota:' en rojo, fecha con la ciudad y firma con imagen (se sube en Cuenta). Cada servicio (vuelos, hotel, traslados) puede ingresarse en COP o USD por separado. La TRM se actualiza sola con la oficial del día cuando hay internet. Las fechas arrancan en hoy y el regreso se mueve solo al elegir una ida posterior. Nuevo campo de infantes (menores de 2 años): su valor se suma al total y se reparte entre los pasajeros que pagan."
+  "sha256": "9a4f2e4393a054b42eb9f1711894c2fad1d251e4172e6164f6c42aa456ac059d",
+  "notas": "Corrige el 'Valor total' del grupo con redondeo activado: ahora siempre es el valor por pasajero redondeado por la cantidad de pasajeros (antes podía quedar distinto cuando había infantes o servicios cobrados al grupo). El logo PNG conserva su fondo transparente en el PDF (si tu logo sale con recuadro blanco, vuelve a subirlo en Cuenta). El 'Incluye' ya no repite 'Hotel Hotel' cuando el nombre del hotel empieza por 'Hotel'."
 }

@@ -196,6 +196,13 @@ def _plan_por_defecto(desc_def):
     return PERSONALIZADO
 
 
+def _nombre_hotel(hotel_nombre):
+    """"Hotel X" para el texto de Incluye — sin duplicar la palabra si el
+    nombre ya la trae ("Hotel Sol Caribe" no pasa a "Hotel Hotel Sol Caribe")."""
+    nombre = hotel_nombre.strip()
+    return nombre if nombre.lower().startswith("hotel") else f"Hotel {nombre}"
+
+
 def _regimen_hotel(desc, hotel_nombre=""):
     """Régimen/plan del hotel para la fila "Régimen" de la plantilla Clásica,
     sacado del texto "Incluye" del servicio de hotel: el plan comercial si
@@ -207,7 +214,7 @@ def _regimen_hotel(desc, hotel_nombre=""):
     plan = _plan_por_defecto(desc)
     if plan != PERSONALIZADO:
         return plan
-    prefijo = f"Hotel {hotel_nombre.strip()}:" if hotel_nombre.strip() else ""
+    prefijo = f"{_nombre_hotel(hotel_nombre)}:" if hotel_nombre.strip() else ""
     if prefijo and desc.startswith(prefijo):
         desc = desc[len(prefijo) :].strip()
     return desc
@@ -236,7 +243,7 @@ def _desc_hotel(keyp, hotel_nombre, desc_def):
             **_valor_por_defecto(f"desc_{keyp}", desc_def),
         )
         return libre.strip()
-    return f"Hotel {hotel_nombre.strip()}: {plan}" if hotel_nombre.strip() else plan
+    return f"{_nombre_hotel(hotel_nombre)}: {plan}" if hotel_nombre.strip() else plan
 
 
 def _comision_widgets(etiqueta, keyp, monto_cop, moneda):
@@ -322,7 +329,7 @@ def fila_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
                 **_valor_por_defecto(f"acom_{keyp}", ""),
             )
         if hotel_nombre.strip():
-            desc_def = f"Hotel {hotel_nombre.strip()} Todo Incluido"
+            desc_def = f"{_nombre_hotel(hotel_nombre)} Todo Incluido"
         desc = _desc_hotel(keyp, hotel_nombre, desc_def)
     else:
         desc = st.text_input(
@@ -389,7 +396,7 @@ def _leer_servicio(clave, etiqueta, desc_def, keyp, hotel_nombre=""):
         if plan == PERSONALIZADO:
             desc = (st.session_state.get(f"desc_{keyp}", desc_def) or "").strip()
         else:
-            desc = f"Hotel {hotel_nombre.strip()}: {plan}" if hotel_nombre.strip() else plan
+            desc = f"{_nombre_hotel(hotel_nombre)}: {plan}" if hotel_nombre.strip() else plan
         direccion = (st.session_state.get(f"dir_{keyp}", "") or "").strip()
         habitaciones = int(st.session_state.get(f"hab_{keyp}", 1) or 1)
         acomodacion = (st.session_state.get(f"acom_{keyp}", "") or "").strip()
@@ -459,6 +466,16 @@ def _redondear_calc(calc, moneda_salida):
         calc = dict(calc)
         for k in ("valor_pasajero", "valor_pasajero_menor", "total_grupo"):
             calc[k] = redondear_precio(calc[k], modo)
+        # El total del grupo se recompone desde los valores por pasajero YA
+        # redondeados: redondearlo por separado lo dejaba descuadrado cuando
+        # hay valores repartidos entre el grupo (servicios "Total del grupo",
+        # infantes) — p.ej. 3.325.000 -> 3.330.000 por pasajero, pero el
+        # total 6.650.000 ya era múltiplo de 10.000 y no subía a 6.660.000.
+        if "adultos" in calc:
+            calc["total_grupo"] = (
+                calc["valor_pasajero"] * calc["adultos"]
+                + calc["valor_pasajero_menor"] * calc.get("menores", 0)
+            )
     return calc
 
 

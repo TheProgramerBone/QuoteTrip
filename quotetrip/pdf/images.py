@@ -58,9 +58,15 @@ def guardar_firma_cuenta(raw_bytes: bytes, destino: Path) -> str:
 
 def guardar_logo_cuenta(raw_bytes: bytes, destino: Path) -> str:
     """Guarda el logo de una cuenta en una ruta fija (se sobreescribe si ya
-    existía). A diferencia de `preparar_imagen`, no es temporal."""
+    existía). A diferencia de `preparar_imagen`, no es temporal. Conserva la
+    transparencia (PNG RGBA): antes se aplanaba a RGB con fondo blanco y el
+    logo salía con un recuadro blanco sobre las ondas del membrete."""
     destino.parent.mkdir(parents=True, exist_ok=True)
-    _a_png_rgb(raw_bytes).save(destino, format="PNG")
+    img = Image.open(io.BytesIO(raw_bytes))
+    tiene_alfa = img.mode in ("RGBA", "LA") or (
+        img.mode == "P" and "transparency" in img.info
+    )
+    (img.convert("RGBA") if tiene_alfa else img.convert("RGB")).save(destino, format="PNG")
     return str(destino)
 
 

@@ -60,3 +60,29 @@ def test_trm_sin_internet_no_reintenta_en_cada_llamada(tmp_path, monkeypatch):
     assert len(llamadas) == 1  # el segundo intento espera el backoff
     trm.obtener_trm(forzar=True)  # el botón sí reintenta siempre
     assert len(llamadas) == 2
+
+
+def test_redondeo_total_cuadra_con_valor_por_pasajero(monkeypatch):
+    """Regresión 1.7.0: 3.325.000 -> 3.330.000 por pasajero, pero el total
+    6.650.000 se redondeaba aparte y quedaba igual (no 6.660.000)."""
+    import quotetrip.cotizacion_ui as ui
+
+    monkeypatch.setattr(
+        ui.st, "session_state", {"redondear": True, "modo_redondeo_valor": "arriba_10k"}
+    )
+    calc = calcular_opcion(2, 0, False, 0, _SERV, infantes=1, valor_infante=4_450_000)
+    r = ui._redondear_calc(calc, "COP")
+    assert r["valor_pasajero"] == 3_330_000
+    assert r["total_grupo"] == r["valor_pasajero"] * 2
+
+
+def test_logo_png_conserva_transparencia(tmp_path):
+    from PIL import Image
+
+    from quotetrip.pdf import guardar_logo_cuenta
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (10, 10), (0, 0, 0, 0)).save(buf, "PNG")
+    ruta = guardar_logo_cuenta(buf.getvalue(), tmp_path / "logo.png")
+    img = Image.open(ruta)
+    assert img.mode == "RGBA" and img.getpixel((0, 0))[3] == 0

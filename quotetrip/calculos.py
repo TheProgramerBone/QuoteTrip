@@ -157,6 +157,8 @@ def calcular_opcion(
         "suma_persona": suma_persona,
         "suma_total": suma_total,
         "personas": personas,
+        "adultos": adultos,
+        "menores": menores,
         "infantes": infantes,
         "valor_infantes": valor_infantes,
         "menor_pp": menor_pp,
